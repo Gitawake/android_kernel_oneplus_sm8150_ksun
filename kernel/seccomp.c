@@ -43,6 +43,10 @@
 #include <linux/tracehook.h>
 #include <linux/uaccess.h>
 
+#ifdef CONFIG_KSU
+extern bool ksu_seccomp_allow_driver_install(int nr, const struct seccomp_data *sd);
+#endif
+
 /**
  * struct seccomp_filter - container for seccomp BPF programs
  *
@@ -673,6 +677,20 @@ static int __seccomp_filter(int this_syscall, const struct seccomp_data *sd,
 	 * been seen after TIF_SECCOMP was seen.
 	 */
 	rmb();
+
+#ifdef CONFIG_KSU
+	if (this_syscall == __NR_reboot) {
+		struct seccomp_data ksu_sd;
+		const struct seccomp_data *ksu_sd_ptr = sd;
+
+		if (!ksu_sd_ptr) {
+			populate_seccomp_data(&ksu_sd);
+			ksu_sd_ptr = &ksu_sd;
+		}
+		if (ksu_seccomp_allow_driver_install(this_syscall, ksu_sd_ptr))
+			return 0;
+	}
+#endif
 
 	filter_ret = seccomp_run_filters(sd, &match);
 	data = filter_ret & SECCOMP_RET_DATA;

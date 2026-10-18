@@ -741,23 +741,41 @@ index 3d098d6..9d72985 100644
      const char *name, const struct file_operations *fops, void *priv, int flags,
      const struct inode *context_inode)
 diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
-index 6511066..1d118dd 100644
+index 6511066..0821e07 100644
 --- a/kernel/infra/seccomp_cache.c
 +++ b/kernel/infra/seccomp_cache.c
-@@ -8,6 +8,12 @@
+@@ -7,7 +7,30 @@
+ #include <linux/seccomp.h>
  #include "klog.h" // IWYU pragma: keep
  #include "infra/seccomp_cache.h"
++#include <linux/compat.h>
++#include <linux/uidgid.h>
++#include <asm/unistd.h>
++#include "policy/allowlist.h"
++#include "uapi/supercall.h"
  
 +/* seccomp action caching was introduced in 5.11. This 4.14 tree always
 + * evaluates filters, so there is no cache state to update or reinterpret. */
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
 +void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr) { }
 +void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr) { }
++
++/* 4.14 has no seccomp action cache. Admit only the driver-install protocol
++ * for a task already authorized by KSU; ordinary reboot calls still filter. */
++bool ksu_seccomp_allow_driver_install(int nr, const struct seccomp_data *sd)
++{
++    if (nr != __NR_reboot || sd->nr != __NR_reboot || is_compat_task())
++        return false;
++    if ((__u32)sd->args[0] != KSU_INSTALL_MAGIC1 ||
++        (__u32)sd->args[1] != KSU_INSTALL_MAGIC2 || sd->args[2] != 0)
++        return false;
++    return ksu_is_allow_uid_for_current(current_uid().val);
++}
 +#else
  struct action_cache {
  	DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
  #ifdef SECCOMP_ARCH_COMPAT
-@@ -62,4 +68,5 @@ void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
+@@ -62,4 +85,5 @@ void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
          set_bit(nr, filter->cache.allow_compat);
      }
  #endif
@@ -765,6 +783,20 @@ index 6511066..1d118dd 100644
 \ No newline at end of file
 +}
 +#endif
+diff --git a/kernel/infra/seccomp_cache.h b/kernel/infra/seccomp_cache.h
+index 270381d..c3d7f20 100644
+--- a/kernel/infra/seccomp_cache.h
++++ b/kernel/infra/seccomp_cache.h
+@@ -7,4 +7,9 @@
+ extern void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr);
+ extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr);
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
++struct seccomp_data;
++bool ksu_seccomp_allow_driver_install(int nr, const struct seccomp_data *sd);
++#endif
++
+ #endif
 diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
 index 3d0631a..cd20250 100644
 --- a/kernel/infra/su_mount_ns.c

@@ -1,8 +1,8 @@
-name: Build LOS 24.0 KernelSU Next
+name: Build hotdog KSU Next first-init fix
 on:
   workflow_dispatch:
   push:
-    branches: [los-24.0-20261016-ksun-v3.4.2]
+    branches: [los23.2-20261009-ksun342-first-init]
 concurrency:
   group: ksun-${{ github.ref }}
   cancel-in-progress: true
@@ -46,6 +46,9 @@ jobs:
           make -j"$(nproc)" "${args[@]}" prepare scripts
           make -j"$(nproc)" "${args[@]}" security/selinux/
           make -k -j"$(nproc)" "${args[@]}" drivers/kernelsu/ 2>&1 | tee ksun-build.log
+      - name: Build seccomp protocol probe
+        run: |
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra integration/ksu_seccomp_probe.c -o ksu-seccomp-probe
       - name: Build kernel
         run: |
           set -o pipefail
@@ -54,6 +57,7 @@ jobs:
         run: |
           mkdir -p artifacts
           cp out/arch/arm64/boot/Image out/.config out/Module.symvers artifacts/
+          cp ksu-seccomp-probe artifacts/
           find out/arch/arm64/boot/dts -name '*.dtb' -exec cp --parents '{}' artifacts/ \;
           find out -name '*.ko' -exec cp --parents '{}' artifacts/ \;
           git rev-parse HEAD > artifacts/kernel-commit.txt
