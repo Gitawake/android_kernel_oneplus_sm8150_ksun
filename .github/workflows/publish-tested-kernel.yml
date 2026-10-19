@@ -1,0 +1,49 @@
+name: Publish tested LOS23 kernel
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package-and-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TAG: hotdog-los23.2-20261009-ksun-v3.4.2-first-init-fix
+      IMAGE: boot-los23.2-20261009-ksun-3.4.2-first-init.img
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: integration
+      - name: Reuse successful tested kernel build
+        uses: actions/download-artifact@v4
+        with:
+          name: hotdog-ksun-build
+          run-id: 39101221487
+          github-token: ${{ github.token }}
+          path: kernel-build
+      - name: Verify source and kernel
+        run: |
+          test "$(cat kernel-build/artifacts/kernel-commit.txt)" = 3b3108b83f998b38599fce8aab487935aeb718ca
+          test "$(cat kernel-build/artifacts/ksun-commit.txt)" = 4c706b5938665866ebe16944a481a7b91e3396af
+          echo '247a1c7a50cce23e88542a91ed00bc18105bee45df416ad5e1028d734bc3b821  kernel-build/artifacts/Image' | sha256sum -c -
+      - name: Download pinned official LOS23 boot
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 300 https://mirrorbits.lineageos.org/full/hotdog/20261009/boot.img -o stock-boot.img
+          echo '60783fc41bc25b96673c62a727a824b31db74e09f9e82760d449a5b88d5c4d0a  stock-boot.img' | sha256sum -c -
+      - name: Obtain pinned Android boot tools
+        run: |
+          git init tools/mkbootimg
+          git -C tools/mkbootimg remote add origin https://android.googlesource.com/platform/system/tools/mkbootimg
+          git -C tools/mkbootimg fetch --depth 1 origin d2bb0af5ba6d3198a3e99529c97eda1be0b5a093
+          git -C tools/mkbootimg checkout --detach FETCH_HEAD
+      - name: Repack and verify exact device-tested image
+        run: |
+          python3 integration/repack_los_boot.py --stock stock-boot.img --kernel kernel-build/artifacts/Image --tools tools/mkbootimg --output boot-repacked.img
+          python3 integration/normalize_boot_v2.py boot-repacked.img "$IMAGE"
+          echo "12c0de609312373eebdc6ab7e1746a64304fcff32f4bcf09d2b1ae9f01bf9912  $IMAGE" | sha256sum -c -
+      - name: Publish kernel only
+        run: |
+          gh release upload "$TAG" "$IMAGE" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file integration/releases/hotdog-los23-20261009-ksun342.md --draft=false --latest
