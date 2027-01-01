@@ -45,7 +45,7 @@ index 69341419..262afc0d 100644
  {
  	struct path path;
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index a2c3505b..456fa946 100644
+index a2c3505b..346d16fa 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -8,6 +8,8 @@
@@ -57,7 +57,7 @@ index a2c3505b..456fa946 100644
  #include <linux/cpu.h>
  #include <linux/memory.h>
  #include <linux/uaccess.h>
-@@ -38,6 +40,18 @@
+@@ -38,6 +40,16 @@
  #include "hook/lsm_hook.h"
  #include "util.h"
  
@@ -71,12 +71,10 @@ index a2c3505b..456fa946 100644
 +#else
 +#define KSU_STATUS_STATE selinux_state
 +#endif
-+#include "ksu_trace.h"
-+
  static DEFINE_MUTEX(selinux_hide_mutex);
  static bool ksu_selinux_hide_enabled __read_mostly = false;
  static bool ksu_selinux_hide_running __read_mostly = false;
-@@ -78,11 +92,15 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -78,11 +90,15 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid);
  static int security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, bool s_from_backup, u32 tsid,
                                                  bool t_from_backup, u16 tclass, struct av_decision *avd);
@@ -92,7 +90,7 @@ index a2c3505b..456fa946 100644
  static int (*cap_capable_fn)(const struct cred *cred, struct user_namespace *targ_ns, int cap,
                               unsigned int opts) = NULL;
  static void (*audit_log_n_untrustedstring_fn)(struct audit_buffer *ab, const char *string, size_t len) = NULL;
-@@ -570,10 +588,16 @@ static bool sidtab_entry_visible_in_backup_slow(struct policydb *live_db, struct
+@@ -570,10 +586,16 @@ static bool sidtab_entry_visible_in_backup_slow(struct policydb *live_db, struct
  // https://cs.android.com/android/_/android/kernel/common/+/66f8e2f03c02e812002f8e9e465681cc62edda5b
  static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, char *page)
  {
@@ -110,11 +108,10 @@ index a2c3505b..456fa946 100644
      u32 orig_users, orig_roles, orig_types;
      bool fast_type_mark;
      unsigned int i;
-@@ -583,22 +607,34 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+@@ -583,22 +605,33 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
      int entries = 0;
      int max_chain_len = 0;
  
-+    ksu_trace("hide:sidtab_stats_enter");
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +    read_lock(&selinux_state.ss->policy_rwlock);
 +    live_db = &selinux_state.ss->policydb;
@@ -148,7 +145,7 @@ index a2c3505b..456fa946 100644
      hash_for_each_rcu (sidtab->context_to_sid, i, entry, list) {
          const struct context *ctx = &entry->context;
  
-@@ -623,8 +659,13 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+@@ -623,7 +656,11 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
              chain_len = 0;
          }
      }
@@ -158,19 +155,9 @@ index a2c3505b..456fa946 100644
      rcu_read_unlock();
 +#endif
  
-+    ksu_trace("hide:sidtab_stats_exit");
      if (chain_len > max_chain_len)
          max_chain_len = chain_len;
- 
-@@ -651,6 +692,7 @@ static ssize_t my_sel_read_sidtab_hash_stats(struct file *filp, char __user *buf
-         return orig_read(filp, buf, count, ppos);
- 
-     backup = READ_ONCE(backup_sepolicy);
-+    ksu_trace("hide:sidtab_stats_read");
-     if (unlikely(!backup))
-         return orig_read(filp, buf, count, ppos);
- 
-@@ -671,15 +713,15 @@ static struct page *fake_status = NULL;
+@@ -671,15 +708,15 @@ static struct page *fake_status = NULL;
  
  static void initialize_fake_status()
  {
@@ -189,7 +176,7 @@ index a2c3505b..456fa946 100644
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -715,7 +757,7 @@ static void initialize_fake_status()
+@@ -715,7 +752,7 @@ static void initialize_fake_status()
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -198,7 +185,7 @@ index a2c3505b..456fa946 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -727,7 +769,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -727,7 +764,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
          return ret;
  
      if (likely(current_uid().val >= 10000 && ksu_selinux_hide_enabled)) {
@@ -210,7 +197,7 @@ index a2c3505b..456fa946 100644
          if (data) {
              filp->private_data = data;
              return 0;
-@@ -776,6 +821,18 @@ static int ksu_selinux_hide_enable()
+@@ -776,6 +816,18 @@ static int ksu_selinux_hide_enable()
      }
      hook_selinux_status_open();
  
@@ -229,7 +216,7 @@ index a2c3505b..456fa946 100644
      security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
      if (!security_dump_masked_av_fn) {
          pr_warn("security_dump_masked_av not found!\n");
-@@ -784,7 +841,7 @@ static int ksu_selinux_hide_enable()
+@@ -784,7 +836,7 @@ static int ksu_selinux_hide_enable()
      if (!context_struct_compute_av_fn) {
          pr_warn("context_struct_compute_av not found!\n");
      }
@@ -238,33 +225,7 @@ index a2c3505b..456fa946 100644
      cap_capable_fn = find_kernel_symbol_exact("cap_capable");
      if (!cap_capable_fn) {
          pr_warn("cap_capable not found!\n");
-@@ -942,6 +999,7 @@ static const struct ksu_feature_handler selinux_hide_handler = {
- 
- void ksu_selinux_hide_handle_second_stage()
- {
-+    ksu_trace("hide:second_stage_enter");
-     initialize_fake_status();
-     // https://github.com/torvalds/linux/blame/e8c2f9fdadee7cbc75134dc463c1e0d856d6e5c7/security/selinux/selinuxfs.c#L2014
-     if (fake_status) {
-@@ -949,14 +1007,17 @@ void ksu_selinux_hide_handle_second_stage()
-     } else {
-         pr_warn("selinux_hide: fake status need late initialization\n");
-     }
-+    ksu_trace("hide:second_stage_done");
- }
- 
- void ksu_selinux_hide_handle_post_fs_data()
- {
-+    ksu_trace("hide:post_fs_data_enter");
-     static_key_disable(&fake_status_initialize_key.key);
-     if (!fake_status) {
-         pr_err("selinux_hide: fake status is not initialized after post-fs-data!\n");
-     }
-+    ksu_trace("hide:post_fs_data_done");
- }
- 
- static void hook_selinux_status_open()
-@@ -1006,11 +1067,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -1006,11 +1058,11 @@ void __exit ksu_selinux_hide_exit()
      }
      mutex_unlock(&selinux_hide_mutex);
      ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -278,7 +239,7 @@ index a2c3505b..456fa946 100644
  }
  
  void ksu_selinux_hide_drop_backup_if_unused()
-@@ -1165,13 +1226,15 @@ out:
+@@ -1165,13 +1217,15 @@ out:
  static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
                                                 u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
  {
@@ -295,7 +256,7 @@ index a2c3505b..456fa946 100644
  
      /* An empty security context is never valid. */
      if (!scontext_len)
-@@ -1189,22 +1252,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -1189,22 +1243,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
  
      // removed: if (force)
  retry:
@@ -336,7 +297,7 @@ index a2c3505b..456fa946 100644
      context_destroy(&context);
      if (rc) {
          if (!orig_rc)
-@@ -1219,19 +1297,31 @@ retry:
+@@ -1219,19 +1288,31 @@ retry:
  
      // only sync valid contexts
      // sync to live sidtab
@@ -368,7 +329,7 @@ index a2c3505b..456fa946 100644
      if (orig_rc_p)
          *orig_rc_p = orig_rc;
      kfree(scontext2);
-@@ -1334,7 +1424,9 @@ out:
+@@ -1334,7 +1415,9 @@ out:
  // parse once like security_context_to_sid(), -EAGAIN if the type mark is stale
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
  {
@@ -378,11 +339,8 @@ index a2c3505b..456fa946 100644
      struct context context;
      char *scontext2;
      int rc;
-@@ -1348,30 +1440,68 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
-     if (!scontext2)
-         return -ENOMEM;
+@@ -1350,28 +1433,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
  
-+    ksu_trace("hide:ctx2sid_live_enter");
      *sid = SECSID_NULL;
  retry:
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
@@ -425,7 +383,6 @@ index a2c3505b..456fa946 100644
 +#else
      rcu_read_unlock();
 +#endif
-+    ksu_trace("hide:ctx2sid_live_exit");
      kfree(scontext2);
      return rc;
  }
@@ -452,7 +409,7 @@ index a2c3505b..456fa946 100644
  /*
   * Write the security context string representation of
   * the context structure `context' into a dynamically
-@@ -1910,3 +2040,5 @@ allow:
+@@ -1910,3 +2029,5 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -737,99 +694,6 @@ index 9ee19eef..a90bb778 100644
 +#endif
  
  #endif
-diff --git a/kernel/include/ksu_trace.h b/kernel/include/ksu_trace.h
-new file mode 100644
-index 00000000..d77d73fc
---- /dev/null
-+++ b/kernel/include/ksu_trace.h
-@@ -0,0 +1,87 @@
-+/* SPDX-License-Identifier: GPL-2.0-only */
-+#pragma once
-+
-+#include <linux/cred.h>
-+#include <linux/errno.h>
-+#include <linux/fcntl.h>
-+#include <linux/fs.h>
-+#include <linux/kernel.h>
-+#include <linux/timekeeping.h>
-+
-+// Boot-stage tracer for hang hunting: logs to kmsg *and* appends to a file on
-+// /data. A frozen boot leaves its last markers on disk even though the ring
-+// buffer, logcat and adbd are all unreachable once the system hangs.
-+//
-+// Writers come from many contexts (ksud's supercall syscall, fsnotify
-+// task_work on system_server, the 1Hz heartbeat kworker). Some of them get
-+// denied by DAC/SELinux on the trace file, so a failed write is retried once
-+// as ksu root and both return codes are logged.
-+static struct file *ksu_trace_file;
-+static loff_t ksu_trace_pos;
-+extern struct cred *ksu_cred;
-+
-+static inline void ksu_trace_emit(const char *buf, int len)
-+{
-+	ssize_t ret;
-+
-+	pr_info("ksu_trace: %s", buf);
-+
-+	if (IS_ERR_OR_NULL(ksu_trace_file)) {
-+		static int open_fails;
-+
-+		/* Retry: /data may not be mounted yet on early calls, and a
-+		 * failed filp_open returns ERR_PTR (not NULL). */
-+		ksu_trace_file = filp_open("/data/local/tmp/ksu_trace.log",
-+					   O_WRONLY | O_CREAT | O_APPEND, 0666);
-+		if (IS_ERR_OR_NULL(ksu_trace_file)) {
-+			if (open_fails < 5) {
-+				open_fails++;
-+				pr_err("ksu_trace: open failed (%zd), retrying\n",
-+				       ksu_trace_file ? (long)-EINVAL : PTR_ERR(ksu_trace_file));
-+			}
-+			return;
-+		}
-+		/* The creating context's umask may leave it root-only; make
-+		 * it writable from any context and readable from adb shell. */
-+		{
-+			struct inode *trace_ino = file_inode(ksu_trace_file);
-+
-+			trace_ino->i_mode = (trace_ino->i_mode & ~S_IALLUGO) | 0666;
-+		}
-+	}
-+
-+	ret = kernel_write(ksu_trace_file, buf, len, &ksu_trace_pos);
-+	if (ret >= 0)
-+		return;
-+
-+	if (ksu_cred) {
-+		const struct cred *old_cred = override_creds(ksu_cred);
-+		ssize_t retry = kernel_write(ksu_trace_file, buf, len, &ksu_trace_pos);
-+
-+		revert_creds(old_cred);
-+		pr_err("ksu_trace: write ret=%zd retry=%zd: %s", ret, retry, buf);
-+	} else {
-+		pr_err("ksu_trace: write ret=%zd (no ksu_cred yet): %s", ret, buf);
-+	}
-+}
-+
-+static inline void ksu_trace(const char *name)
-+{
-+	char buf[96];
-+	int len;
-+
-+	len = scnprintf(buf, sizeof(buf), "%s @ %lld ms\n", name,
-+		(long long)ktime_to_ms(ktime_get()));
-+	ksu_trace_emit(buf, len);
-+}
-+
-+// Like ksu_trace, but appends a string (e.g. an exec'd path) to the line.
-+static inline void ksu_trace_str(const char *prefix, const char *s)
-+{
-+	char buf[96];
-+	int len;
-+
-+	len = scnprintf(buf, sizeof(buf), "%s:%s @ %lld ms\n", prefix, s,
-+		(long long)ktime_to_ms(ktime_get()));
-+	ksu_trace_emit(buf, len);
-+}
 diff --git a/kernel/include/los_414_compat.h b/kernel/include/los_414_compat.h
 new file mode 100644
 index 00000000..0997bf28
@@ -1092,10 +956,10 @@ index b0121378..58ef8908 100644
  
      if (pm_ret < 0) {
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 560363d7..8f445512 100644
+index 560363d7..d87f931d 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -11,6 +11,14 @@
+@@ -11,6 +11,12 @@
  #include "klog.h" // IWYU pragma: keep
  #include "manager/throne_tracker.h"
  
@@ -1105,20 +969,10 @@ index 560363d7..8f445512 100644
 +extern void fsnotify_wait_marks_destroyed(void);
 +#endif
 +
-+#include "ksu_trace.h"
-+
  #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
  
  struct watch_dir {
-@@ -64,6 +72,7 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask,
-         return 0;
-     if (file_name->len == 13 && !memcmp(file_name->name, "packages.list", 13)) {
-         pr_info("packages.list detected: %d\n", mask);
-+        ksu_trace("observer:pkg_event");
-         ksu_defer_track_throne();
-     }
-     return 0;
-@@ -79,10 +88,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+@@ -79,10 +85,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
  	kfree(mark);
  }
  
@@ -1134,22 +988,22 @@ index 560363d7..8f445512 100644
 +    name.len = strlen(file_name);
 +    return ksu_handle_inode_event(inode_mark, mask, inode, NULL, &name, cookie);
 +}
++static const struct fsnotify_ops ksu_ops = {
++    .handle_event = ksu_handle_event_414,
++    .free_mark = ksu_free_mark,
++};
++#else
  static const struct fsnotify_ops ksu_ops = {
 -	.handle_inode_event = ksu_handle_inode_event,
 -	.free_mark = ksu_free_mark,
-+    .handle_event = ksu_handle_event_414,
-+    .free_mark = ksu_free_mark,
- };
-+#else
-+static const struct fsnotify_ops ksu_ops = {
 +    .handle_inode_event = ksu_handle_inode_event,
 +    .free_mark = ksu_free_mark,
-+};
+ };
 +#endif
  
  static int add_mark_on_inode(struct inode *inode, u32 mask,
                               struct fsnotify_mark **out)
-@@ -96,7 +123,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
+@@ -96,7 +120,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
  	fsnotify_init_mark(m, g);
  	m->mask = mask;
  
@@ -1162,48 +1016,6 @@ index 560363d7..8f445512 100644
  		fsnotify_put_mark(m);
  		return -EINVAL;
  	}
-@@ -176,6 +207,7 @@ void __exit ksu_observer_exit(void)
- 	 * use-after-free in fsnotify_mark_destroy_workfn.
- 	 */
- 	fsnotify_wait_marks_destroyed();
-+	ksu_trace("observer:marks_destroyed");
- 	// Wait for mark callbacks before module code is freed.
- 	fsnotify_destroy_group(g);
- 	pr_info("observer exit done\n");
-diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
-index d0b0c0c6..6e169a20 100644
---- a/kernel/manager/throne_tracker.c
-+++ b/kernel/manager/throne_tracker.c
-@@ -1,4 +1,5 @@
- #include "ksu.h"
-+#include "ksu_trace.h"
- #include "linux/cred.h"
- #include "linux/namei.h"
- #include "util.h"
-@@ -275,6 +276,7 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
- 
- void track_throne(bool prune_only)
- {
-+	ksu_trace("throne:enter");
- 	mutex_lock(&throne_tracker_mutex);
- 	const struct cred *old_cred = override_creds(ksu_cred);
- 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
-@@ -283,6 +285,7 @@ void track_throne(bool prune_only)
- 			PTR_ERR(fp));
- 		goto out_revert_cred;
- 	}
-+	ksu_trace("throne:opened");
- 
- 	struct list_head uid_list;
- 	INIT_LIST_HEAD(&uid_list);
-@@ -333,6 +336,7 @@ void track_throne(bool prune_only)
- 		line_start = pos;
- 	}
- 	filp_close(fp, 0);
-+	ksu_trace("throne:parsed");
- 
- 	// now update uid list
- 	struct uid_data *np;
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
 index 7ffafbb2..d917c0fe 100644
 --- a/kernel/policy/allowlist.c
@@ -1288,140 +1100,11 @@ index e39ec02e..6b9a5531 100644
  
  /*
   * int mount(const char *source, const char *target,
-diff --git a/kernel/runtime/boot_event.c b/kernel/runtime/boot_event.c
-index 6e3c4de4..5ea14a4d 100644
---- a/kernel/runtime/boot_event.c
-+++ b/kernel/runtime/boot_event.c
-@@ -12,7 +12,27 @@
- #include "manager/manager_observer.h"
- #include "manager/throne_tracker.h"
- 
-+#include "ksu_trace.h"
-+
- bool ksu_module_mounted __read_mostly = false;
-+
-+/* 1Hz heartbeat: proves the kernel is alive and pins the freeze time even
-+ * when adbd/logcat never come up. Runs on a kworker and reuses the trace
-+ * file already opened by on_post_fs_data, so no path lookup is needed. */
-+static void ksu_hb_fn(struct work_struct *work);
-+static DECLARE_DELAYED_WORK(ksu_hb_dw, ksu_hb_fn);
-+static void ksu_hb_fn(struct work_struct *work)
-+{
-+	static unsigned int cnt;
-+
-+	if (cnt < 3)
-+		pr_info("hb diag: fd=%px state=%d\n", ksu_trace_file,
-+			(int)(IS_ERR(ksu_trace_file) ? PTR_ERR(ksu_trace_file) :
-+			      (ksu_trace_file ? 0 : -EINVAL)));
-+	ksu_trace("hb");
-+	schedule_delayed_work(&ksu_hb_dw, HZ);
-+	cnt++;
-+}
- bool ksu_boot_completed __read_mostly = false;
- 
- extern void ksu_avc_spoof_late_init(void);
-@@ -28,14 +48,19 @@ void on_post_fs_data(void)
- 
-     done = true;
-     pr_info("on_post_fs_data!\n");
-+    ksu_trace("boot:post_fs_data");
- 
-     ksu_load_allow_list();
-+    ksu_trace("boot:allow_list_done");
-     ksu_observer_init();
-+    ksu_trace("boot:observer_done");
-     // Sanity check for safe mode only needs early-boot input samples.
-     ksu_stop_input_hook_runtime();
-     ksu_selinux_hide_handle_post_fs_data();
-     // retry forced features which failed at second stage
-     ksu_feature_apply_forced();
-+    ksu_trace("boot:post_fs_data_done");
-+    schedule_delayed_work(&ksu_hb_dw, HZ);
- }
- 
- extern void ext4_unregister_sysfs(struct super_block *sb);
-@@ -71,6 +96,7 @@ void on_boot_completed(void)
- {
-     ksu_boot_completed = true;
-     pr_info("on_boot_completed!\n");
-+    ksu_trace("boot:boot_completed");
-     track_throne(true);
-     ksu_selinux_hide_drop_backup_if_unused();
-     ksu_avc_spoof_late_init();
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
-index 67cd9087..04243f99 100644
+index 67cd9087..04b29282 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
-@@ -30,6 +30,7 @@
- #include "hook/syscall_hook.h"
- #include "hook/syscall_event_bridge.h"
- #include "preinit/preinit.h"
-+#include "ksu_trace.h"
- 
- // clang-format off
- static const char KERNEL_SU_RC[] =
-@@ -160,8 +161,14 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
-     // https://cs.android.com/android/platform/superproject/+/android-16.0.0_r2:system/core/init/main.cpp;l=77
-     if (unlikely(!memcmp(path, system_bin_init, sizeof(system_bin_init) - 1) && argv)) {
-         char buf[16];
--        if (!init_second_stage_executed && check_argv(*argv, 1, "second_stage", buf, sizeof(buf))) {
-+        bool arg_ok;
-+
-+        ksu_trace("hook:init_path");
-+        arg_ok = check_argv(*argv, 1, "second_stage", buf, sizeof(buf));
-+        ksu_trace(arg_ok ? "hook:init_arg_ok" : "hook:init_arg_fail");
-+        if (!init_second_stage_executed && arg_ok) {
-             pr_info("/system/bin/init second_stage executed\n");
-+            ksu_trace("init:second_stage_exec");
-             ksu_preinit_release();
-             ksu_selinux_hide_handle_second_stage();
-             apply_kernelsu_rules();
-@@ -175,12 +182,19 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
- 
-     if (unlikely(first_zygote && !memcmp(path, app_process, sizeof(app_process) - 1) && argv)) {
-         char buf[16];
--        if (check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf))) {
-+        bool arg_ok;
-+
-+        ksu_trace("hook:app_process_path");
-+        arg_ok = check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf));
-+        ksu_trace(arg_ok ? "hook:zygote_arg_ok" : "hook:zygote_arg_fail");
-+        if (arg_ok) {
-             pr_info("exec zygote, /data prepared, second_stage: %d\n", init_second_stage_executed);
-+            ksu_trace("init:zygote_exec");
-             ksu_preinit_release();
-             on_post_fs_data();
-             first_zygote = false;
-             ksu_stop_ksud_execve_hook();
-+            ksu_trace("init:execve_hook_stopped");
-         }
-     }
- }
-@@ -551,7 +565,7 @@ bool ksu_is_safe_mode()
- static void ksu_execve_hook_ksud_common(const char __user *filename_user, const char __user *const __user *argv_user)
- {
-     struct user_arg_ptr argv = { .ptr.native = argv_user };
--    char path[32];
-+    char path[64];
-     long ret;
-     unsigned long addr;
-     const char __user *fn;
-@@ -563,12 +577,13 @@ static void ksu_execve_hook_ksud_common(const char __user *filename_user, const
-     fn = (const char __user *)addr;
- 
-     memset(path, 0, sizeof(path));
--    ret = strncpy_from_user(path, fn, 32);
-+    ret = strncpy_from_user(path, fn, sizeof(path) - 1);
-     if (ret < 0) {
-         pr_err("Access filename failed for execve_handler_pre\n");
-         return;
-     }
- 
-+    ksu_trace_str("exec", path);
-     ksu_handle_execveat_ksud(path, &argv);
- }
- 
-@@ -588,20 +603,22 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
+@@ -588,20 +588,22 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
      ksu_execve_hook_ksud_common(filename_user, argv_user);
  }
  
@@ -1449,7 +1132,7 @@ index 67cd9087..04243f99 100644
      unsigned int fd = PT_REGS_SYSCALL_PARM1(regs);
      void __user *statbuf = (void __user *)PT_REGS_PARM2(regs);
      bool is_rc = false;
-@@ -617,7 +634,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
+@@ -617,7 +619,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
          fput(file);
      }
  
@@ -1924,7 +1607,7 @@ index 17375e1c..b7323f68 100644
  #include <linux/sched/signal.h>
  #include <linux/slab.h>
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 9f0bb005..b53fc52f 100644
+index 9f0bb005..cc3096b6 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
 @@ -1,3 +1,4 @@
@@ -1932,27 +1615,3 @@ index 9f0bb005..b53fc52f 100644
  #include <linux/capability.h>
  #include <linux/cred.h>
  #include <linux/kallsyms.h>
-@@ -10,6 +11,7 @@
- #include <linux/thread_info.h>
- #include "uapi/supercall.h"
- #include "supercall/internal.h"
-+#include "ksu_trace.h"
- #include "arch.h" // IWYU pragma: keep
- #include "policy/allowlist.h"
- #include "policy/feature.h"
-@@ -128,6 +130,7 @@ static int do_report_event(void __user *arg)
-                 pr_info("post-fs-data skipped (late load)\n");
-             } else {
-                 pr_info("post-fs-data triggered\n");
-+                ksu_trace("supercall:post_fs_data");
-                 on_post_fs_data();
-             }
-         }
-@@ -141,6 +144,7 @@ static int do_report_event(void __user *arg)
-                 pr_info("boot_complete skipped (late load)\n");
-             } else {
-                 pr_info("boot_complete triggered\n");
-+                ksu_trace("supercall:boot_complete");
-                 on_boot_completed();
-             }
-         }
