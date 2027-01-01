@@ -45,7 +45,7 @@ index 69341419..262afc0d 100644
  {
  	struct path path;
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index a2c3505b..346d16fa 100644
+index a2c3505b..f295420a 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -8,6 +8,8 @@
@@ -57,7 +57,7 @@ index a2c3505b..346d16fa 100644
  #include <linux/cpu.h>
  #include <linux/memory.h>
  #include <linux/uaccess.h>
-@@ -38,6 +40,16 @@
+@@ -38,6 +40,18 @@
  #include "hook/lsm_hook.h"
  #include "util.h"
  
@@ -71,10 +71,12 @@ index a2c3505b..346d16fa 100644
 +#else
 +#define KSU_STATUS_STATE selinux_state
 +#endif
++#include "ksu_trace.h"
++
  static DEFINE_MUTEX(selinux_hide_mutex);
  static bool ksu_selinux_hide_enabled __read_mostly = false;
  static bool ksu_selinux_hide_running __read_mostly = false;
-@@ -78,11 +90,15 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -78,11 +92,15 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid);
  static int security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, bool s_from_backup, u32 tsid,
                                                  bool t_from_backup, u16 tclass, struct av_decision *avd);
@@ -90,7 +92,7 @@ index a2c3505b..346d16fa 100644
  static int (*cap_capable_fn)(const struct cred *cred, struct user_namespace *targ_ns, int cap,
                               unsigned int opts) = NULL;
  static void (*audit_log_n_untrustedstring_fn)(struct audit_buffer *ab, const char *string, size_t len) = NULL;
-@@ -570,10 +586,16 @@ static bool sidtab_entry_visible_in_backup_slow(struct policydb *live_db, struct
+@@ -570,10 +588,16 @@ static bool sidtab_entry_visible_in_backup_slow(struct policydb *live_db, struct
  // https://cs.android.com/android/_/android/kernel/common/+/66f8e2f03c02e812002f8e9e465681cc62edda5b
  static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, char *page)
  {
@@ -108,10 +110,11 @@ index a2c3505b..346d16fa 100644
      u32 orig_users, orig_roles, orig_types;
      bool fast_type_mark;
      unsigned int i;
-@@ -583,22 +605,33 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+@@ -583,22 +607,34 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
      int entries = 0;
      int max_chain_len = 0;
  
++    ksu_trace("hide:sidtab_stats_enter");
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +    read_lock(&selinux_state.ss->policy_rwlock);
 +    live_db = &selinux_state.ss->policydb;
@@ -145,7 +148,7 @@ index a2c3505b..346d16fa 100644
      hash_for_each_rcu (sidtab->context_to_sid, i, entry, list) {
          const struct context *ctx = &entry->context;
  
-@@ -623,7 +656,11 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+@@ -623,8 +659,13 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
              chain_len = 0;
          }
      }
@@ -155,9 +158,19 @@ index a2c3505b..346d16fa 100644
      rcu_read_unlock();
 +#endif
  
++    ksu_trace("hide:sidtab_stats_exit");
      if (chain_len > max_chain_len)
          max_chain_len = chain_len;
-@@ -671,15 +708,15 @@ static struct page *fake_status = NULL;
+ 
+@@ -651,6 +692,7 @@ static ssize_t my_sel_read_sidtab_hash_stats(struct file *filp, char __user *buf
+         return orig_read(filp, buf, count, ppos);
+ 
+     backup = READ_ONCE(backup_sepolicy);
++    ksu_trace("hide:sidtab_stats_read");
+     if (unlikely(!backup))
+         return orig_read(filp, buf, count, ppos);
+ 
+@@ -671,15 +713,15 @@ static struct page *fake_status = NULL;
  
  static void initialize_fake_status()
  {
@@ -176,7 +189,7 @@ index a2c3505b..346d16fa 100644
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -715,7 +752,7 @@ static void initialize_fake_status()
+@@ -715,7 +757,7 @@ static void initialize_fake_status()
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -185,7 +198,7 @@ index a2c3505b..346d16fa 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -727,7 +764,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -727,7 +769,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
          return ret;
  
      if (likely(current_uid().val >= 10000 && ksu_selinux_hide_enabled)) {
@@ -197,7 +210,7 @@ index a2c3505b..346d16fa 100644
          if (data) {
              filp->private_data = data;
              return 0;
-@@ -776,6 +816,18 @@ static int ksu_selinux_hide_enable()
+@@ -776,6 +821,18 @@ static int ksu_selinux_hide_enable()
      }
      hook_selinux_status_open();
  
@@ -216,7 +229,7 @@ index a2c3505b..346d16fa 100644
      security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
      if (!security_dump_masked_av_fn) {
          pr_warn("security_dump_masked_av not found!\n");
-@@ -784,7 +836,7 @@ static int ksu_selinux_hide_enable()
+@@ -784,7 +841,7 @@ static int ksu_selinux_hide_enable()
      if (!context_struct_compute_av_fn) {
          pr_warn("context_struct_compute_av not found!\n");
      }
@@ -225,7 +238,33 @@ index a2c3505b..346d16fa 100644
      cap_capable_fn = find_kernel_symbol_exact("cap_capable");
      if (!cap_capable_fn) {
          pr_warn("cap_capable not found!\n");
-@@ -1006,11 +1058,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -942,6 +999,7 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+ 
+ void ksu_selinux_hide_handle_second_stage()
+ {
++    ksu_trace("hide:second_stage_enter");
+     initialize_fake_status();
+     // https://github.com/torvalds/linux/blame/e8c2f9fdadee7cbc75134dc463c1e0d856d6e5c7/security/selinux/selinuxfs.c#L2014
+     if (fake_status) {
+@@ -949,14 +1007,17 @@ void ksu_selinux_hide_handle_second_stage()
+     } else {
+         pr_warn("selinux_hide: fake status need late initialization\n");
+     }
++    ksu_trace("hide:second_stage_done");
+ }
+ 
+ void ksu_selinux_hide_handle_post_fs_data()
+ {
++    ksu_trace("hide:post_fs_data_enter");
+     static_key_disable(&fake_status_initialize_key.key);
+     if (!fake_status) {
+         pr_err("selinux_hide: fake status is not initialized after post-fs-data!\n");
+     }
++    ksu_trace("hide:post_fs_data_done");
+ }
+ 
+ static void hook_selinux_status_open()
+@@ -1006,11 +1067,11 @@ void __exit ksu_selinux_hide_exit()
      }
      mutex_unlock(&selinux_hide_mutex);
      ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -239,7 +278,7 @@ index a2c3505b..346d16fa 100644
  }
  
  void ksu_selinux_hide_drop_backup_if_unused()
-@@ -1165,13 +1217,15 @@ out:
+@@ -1165,13 +1226,15 @@ out:
  static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
                                                 u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
  {
@@ -256,7 +295,7 @@ index a2c3505b..346d16fa 100644
  
      /* An empty security context is never valid. */
      if (!scontext_len)
-@@ -1189,22 +1243,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -1189,22 +1252,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
  
      // removed: if (force)
  retry:
@@ -297,7 +336,7 @@ index a2c3505b..346d16fa 100644
      context_destroy(&context);
      if (rc) {
          if (!orig_rc)
-@@ -1219,19 +1288,31 @@ retry:
+@@ -1219,19 +1297,31 @@ retry:
  
      // only sync valid contexts
      // sync to live sidtab
@@ -329,7 +368,7 @@ index a2c3505b..346d16fa 100644
      if (orig_rc_p)
          *orig_rc_p = orig_rc;
      kfree(scontext2);
-@@ -1334,7 +1415,9 @@ out:
+@@ -1334,7 +1424,9 @@ out:
  // parse once like security_context_to_sid(), -EAGAIN if the type mark is stale
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
  {
@@ -339,7 +378,7 @@ index a2c3505b..346d16fa 100644
      struct context context;
      char *scontext2;
      int rc;
-@@ -1350,28 +1433,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1350,28 +1442,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
  
      *sid = SECSID_NULL;
  retry:
@@ -409,7 +448,7 @@ index a2c3505b..346d16fa 100644
  /*
   * Write the security context string representation of
   * the context structure `context' into a dynamically
-@@ -1910,3 +2029,5 @@ allow:
+@@ -1910,3 +2038,5 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -694,6 +733,43 @@ index 9ee19eef..a90bb778 100644
 +#endif
  
  #endif
+diff --git a/kernel/include/ksu_trace.h b/kernel/include/ksu_trace.h
+new file mode 100644
+index 00000000..72ee9cc0
+--- /dev/null
++++ b/kernel/include/ksu_trace.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#pragma once
++
++#include <linux/errno.h>
++#include <linux/fcntl.h>
++#include <linux/fs.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++
++// Boot-stage tracer for hang hunting: logs to kmsg *and* appends to a file on
++// /data. A frozen boot leaves its last markers on disk even though the ring
++// buffer, logcat and adbd are all unreachable once the system hangs.
++static struct file *ksu_trace_file;
++static loff_t ksu_trace_pos;
++
++static inline void ksu_trace(const char *name)
++{
++	char buf[96];
++	int len;
++
++	len = scnprintf(buf, sizeof(buf), "%s @ %lld ms\n", name, ktime_get_boottime_ms());
++	pr_info("ksu_trace: %s", buf);
++
++	if (!ksu_trace_file)
++		ksu_trace_file = filp_open("/data/local/tmp/ksu_trace.log",
++					    O_WRONLY | O_CREAT | O_APPEND, 0644);
++	if (IS_ERR_OR_NULL(ksu_trace_file))
++		return;
++	kernel_write(ksu_trace_file, buf, len, &ksu_trace_pos);
++}
+\ No newline at end of file
 diff --git a/kernel/include/los_414_compat.h b/kernel/include/los_414_compat.h
 new file mode 100644
 index 00000000..0997bf28
@@ -956,10 +1032,10 @@ index b0121378..58ef8908 100644
  
      if (pm_ret < 0) {
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 560363d7..d87f931d 100644
+index 560363d7..d63bf2a7 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -11,6 +11,12 @@
+@@ -11,6 +11,14 @@
  #include "klog.h" // IWYU pragma: keep
  #include "manager/throne_tracker.h"
  
@@ -969,10 +1045,12 @@ index 560363d7..d87f931d 100644
 +extern void fsnotify_wait_marks_destroyed(void);
 +#endif
 +
++#include "ksu_trace.h"
++
  #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
  
  struct watch_dir {
-@@ -79,10 +85,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+@@ -79,10 +87,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
  	kfree(mark);
  }
  
@@ -988,22 +1066,22 @@ index 560363d7..d87f931d 100644
 +    name.len = strlen(file_name);
 +    return ksu_handle_inode_event(inode_mark, mask, inode, NULL, &name, cookie);
 +}
-+static const struct fsnotify_ops ksu_ops = {
-+    .handle_event = ksu_handle_event_414,
-+    .free_mark = ksu_free_mark,
-+};
-+#else
  static const struct fsnotify_ops ksu_ops = {
 -	.handle_inode_event = ksu_handle_inode_event,
 -	.free_mark = ksu_free_mark,
-+    .handle_inode_event = ksu_handle_inode_event,
++    .handle_event = ksu_handle_event_414,
 +    .free_mark = ksu_free_mark,
  };
++#else
++static const struct fsnotify_ops ksu_ops = {
++    .handle_inode_event = ksu_handle_inode_event,
++    .free_mark = ksu_free_mark,
++};
 +#endif
  
  static int add_mark_on_inode(struct inode *inode, u32 mask,
                               struct fsnotify_mark **out)
-@@ -96,7 +120,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
+@@ -96,7 +122,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
  	fsnotify_init_mark(m, g);
  	m->mask = mask;
  
@@ -1016,6 +1094,14 @@ index 560363d7..d87f931d 100644
  		fsnotify_put_mark(m);
  		return -EINVAL;
  	}
+@@ -176,6 +206,7 @@ void __exit ksu_observer_exit(void)
+ 	 * use-after-free in fsnotify_mark_destroy_workfn.
+ 	 */
+ 	fsnotify_wait_marks_destroyed();
++	ksu_trace("observer:marks_destroyed");
+ 	// Wait for mark callbacks before module code is freed.
+ 	fsnotify_destroy_group(g);
+ 	pr_info("observer exit done\n");
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
 index 7ffafbb2..d917c0fe 100644
 --- a/kernel/policy/allowlist.c
@@ -1100,11 +1186,64 @@ index e39ec02e..6b9a5531 100644
  
  /*
   * int mount(const char *source, const char *target,
+diff --git a/kernel/runtime/boot_event.c b/kernel/runtime/boot_event.c
+index 6e3c4de4..69781edb 100644
+--- a/kernel/runtime/boot_event.c
++++ b/kernel/runtime/boot_event.c
+@@ -12,6 +12,8 @@
+ #include "manager/manager_observer.h"
+ #include "manager/throne_tracker.h"
+ 
++#include "ksu_trace.h"
++
+ bool ksu_module_mounted __read_mostly = false;
+ bool ksu_boot_completed __read_mostly = false;
+ 
+@@ -28,6 +30,7 @@ void on_post_fs_data(void)
+ 
+     done = true;
+     pr_info("on_post_fs_data!\n");
++    ksu_trace("boot:post_fs_data");
+ 
+     ksu_load_allow_list();
+     ksu_observer_init();
+@@ -36,6 +39,7 @@ void on_post_fs_data(void)
+     ksu_selinux_hide_handle_post_fs_data();
+     // retry forced features which failed at second stage
+     ksu_feature_apply_forced();
++    ksu_trace("boot:post_fs_data_done");
+ }
+ 
+ extern void ext4_unregister_sysfs(struct super_block *sb);
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
-index 67cd9087..04b29282 100644
+index 67cd9087..34e83bda 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
-@@ -588,20 +588,22 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
+@@ -30,6 +30,7 @@
+ #include "hook/syscall_hook.h"
+ #include "hook/syscall_event_bridge.h"
+ #include "preinit/preinit.h"
++#include "ksu_trace.h"
+ 
+ // clang-format off
+ static const char KERNEL_SU_RC[] =
+@@ -162,6 +163,7 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
+         char buf[16];
+         if (!init_second_stage_executed && check_argv(*argv, 1, "second_stage", buf, sizeof(buf))) {
+             pr_info("/system/bin/init second_stage executed\n");
++            ksu_trace("init:second_stage_exec");
+             ksu_preinit_release();
+             ksu_selinux_hide_handle_second_stage();
+             apply_kernelsu_rules();
+@@ -177,6 +179,7 @@ void ksu_handle_execveat_ksud(const char *path, struct user_arg_ptr *argv)
+         char buf[16];
+         if (check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf))) {
+             pr_info("exec zygote, /data prepared, second_stage: %d\n", init_second_stage_executed);
++            ksu_trace("init:zygote_exec");
+             ksu_preinit_release();
+             on_post_fs_data();
+             first_zygote = false;
+@@ -588,20 +591,22 @@ void ksu_execveat_hook_ksud(const struct pt_regs *regs)
      ksu_execve_hook_ksud_common(filename_user, argv_user);
  }
  
@@ -1132,7 +1271,7 @@ index 67cd9087..04b29282 100644
      unsigned int fd = PT_REGS_SYSCALL_PARM1(regs);
      void __user *statbuf = (void __user *)PT_REGS_PARM2(regs);
      bool is_rc = false;
-@@ -617,7 +619,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
+@@ -617,7 +622,7 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
          fput(file);
      }
  

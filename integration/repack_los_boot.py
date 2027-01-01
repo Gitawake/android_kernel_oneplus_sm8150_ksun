@@ -9,6 +9,8 @@ parser.add_argument('--stock', type=Path, required=True)
 parser.add_argument('--kernel', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--tools', type=Path, default=Path(__file__).resolve().parents[1] / 'tools/mkbootimg')
+parser.add_argument('--cmdline-append', default='',
+    help='extra kernel cmdline parameters appended to the stock cmdline')
 args = parser.parse_args()
 if args.output.exists():
     raise FileExistsError(args.output)
@@ -24,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix='los-boot-') as temp:
         '--boot_img', str(args.stock.resolve()), '--out', str(work / 'stock'), '--format', 'mkbootimg', '-0'])
     flags = [item.decode() for item in raw.rstrip(b'\0').split(b'\0')]
     flags[flags.index('--kernel') + 1] = str(args.kernel.resolve())
+    if args.cmdline_append:
+        flags[flags.index('--cmdline') + 1] += ' ' + args.cmdline_append
     candidate = work / 'boot.img'
     subprocess.run([sys.executable, str(args.tools / 'mkbootimg.py'), *flags, '--output', str(candidate)], check=True)
     data = candidate.read_bytes()
