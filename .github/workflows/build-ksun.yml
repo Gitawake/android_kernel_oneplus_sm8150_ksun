@@ -1,8 +1,8 @@
-name: Build hotdog KSU Next first-init fix
+name: Build hotdog KSU Next v3.5.0
 on:
   workflow_dispatch:
   push:
-    branches: [los23.2-20261009-ksun342-first-init]
+    branches: [los23.2-20261009-ksun350]
 concurrency:
   group: ksun-${{ github.ref }}
   cancel-in-progress: true
@@ -17,15 +17,15 @@ jobs:
         with:
           submodules: true
           fetch-depth: 1
-      - name: Apply v3.4.2 compatibility patch
+      - name: Apply v3.5.0 compatibility patch
         run: |
           if test "$(git -C KernelSU-Next rev-parse --is-shallow-repository)" = true; then
             git -C KernelSU-Next fetch --unshallow --tags origin
           fi
-          test "$(git -C KernelSU-Next describe --tags --exact-match HEAD)" = v3.4.2
-          test "$(git -C KernelSU-Next rev-parse HEAD)" = 4c706b5938665866ebe16944a481a7b91e3396af
-          git -C KernelSU-Next apply --check ../integration/ksun-v3.4.2-arm64-4.14.patch
-          git -C KernelSU-Next apply ../integration/ksun-v3.4.2-arm64-4.14.patch
+          test "$(git -C KernelSU-Next describe --tags --exact-match HEAD)" = v3.5.0
+          test "$(git -C KernelSU-Next rev-parse HEAD)" = 11c5ff88ed5da6dde1ffef055335352a37c36ae6
+          git -C KernelSU-Next apply --check ../integration/ksun-v3.5.0-arm64-4.14.patch
+          git -C KernelSU-Next apply ../integration/ksun-v3.5.0-arm64-4.14.patch
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -39,6 +39,11 @@ jobs:
           grep -qx CONFIG_KSU=y out/.config
           grep -qx CONFIG_KPROBES=y out/.config
           grep -qx CONFIG_FTRACE_SYSCALLS=y out/.config
+      - name: Install UAPI headers for the preinit runner
+        run: |
+          args=(O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 DTC_EXT=/usr/bin/dtc CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-)
+          make -j"$(nproc)" "${args[@]}" headers_install
+          test -f out/usr/include/linux/unistd.h
       - name: Compile KernelSU port first
         run: |
           set -o pipefail
