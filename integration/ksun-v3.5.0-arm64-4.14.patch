@@ -45,7 +45,7 @@ index 69341419..262afc0d 100644
  {
  	struct path path;
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index a2c3505b..4fa532d6 100644
+index a2c3505b..346d16fa 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -8,6 +8,8 @@
@@ -74,7 +74,7 @@ index a2c3505b..4fa532d6 100644
  static DEFINE_MUTEX(selinux_hide_mutex);
  static bool ksu_selinux_hide_enabled __read_mostly = false;
  static bool ksu_selinux_hide_running __read_mostly = false;
-@@ -78,6 +90,7 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -78,11 +90,15 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid);
  static int security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, bool s_from_backup, u32 tsid,
                                                  bool t_from_backup, u16 tclass, struct av_decision *avd);
@@ -82,16 +82,82 @@ index a2c3505b..4fa532d6 100644
  static void (*security_dump_masked_av_fn)(struct policydb *policydb, struct context *scontext, struct context *tcontext,
                                            u16 tclass, u32 permissions, const char *reason) = NULL;
  static void (*context_struct_compute_av_fn)(struct policydb *policydb, struct context *scontext,
-@@ -93,6 +106,8 @@ static int (*security_validate_transition_fn)(struct selinux_state *state, u32 o
-                                               u16 tclass) = NULL;
- #endif
- 
+                                             struct context *tcontext, u16 tclass, struct av_decision *avd,
+                                             struct extended_perms *xperms) = NULL;
 +#endif
-+
- static write_op_fn *context_write, *access_write;
- static write_op_fn orig_context_write, orig_access_write;
++// LOS 4.14 provides all three with matching signatures and every use site
++// NULL-checks, so resolve them on every kernel version.
+ static int (*cap_capable_fn)(const struct cred *cred, struct user_namespace *targ_ns, int cap,
+                              unsigned int opts) = NULL;
+ static void (*audit_log_n_untrustedstring_fn)(struct audit_buffer *ab, const char *string, size_t len) = NULL;
+@@ -570,10 +586,16 @@ static bool sidtab_entry_visible_in_backup_slow(struct policydb *live_db, struct
+ // https://cs.android.com/android/_/android/kernel/common/+/66f8e2f03c02e812002f8e9e465681cc62edda5b
+ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, char *page)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+     struct selinux_policy *policy;
++    struct sidtab_entry *entry;
++#else
++    /* 4.14 hashes sidtab_entry_leaf nodes into the context_to_sid table. */
++    struct sidtab_entry_leaf *entry;
++#endif
+     struct policydb *live_db, *backup_db;
+     struct sidtab *sidtab;
+-    struct sidtab_entry *entry;
++    u32 latest_granting;
+     u32 orig_users, orig_roles, orig_types;
+     bool fast_type_mark;
+     unsigned int i;
+@@ -583,22 +605,33 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+     int entries = 0;
+     int max_chain_len = 0;
  
-@@ -671,15 +686,15 @@ static struct page *fake_status = NULL;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++    read_lock(&selinux_state.ss->policy_rwlock);
++    live_db = &selinux_state.ss->policydb;
++    sidtab = selinux_state.ss->sidtab;
++    latest_granting = selinux_state.ss->latest_granting;
++    if (unlikely(!sidtab)) {
++        read_unlock(&selinux_state.ss->policy_rwlock);
++        return -EINVAL;
++    }
++#else
+     rcu_read_lock();
+     policy = rcu_dereference(selinux_state.policy);
+     if (unlikely(!policy || !policy->sidtab)) {
+         rcu_read_unlock();
+         return -EINVAL;
+     }
+-
+     live_db = &policy->policydb;
++    sidtab = policy->sidtab;
++    latest_granting = policy->latest_granting;
++#endif
+     backup_db = &backup->policydb;
+     orig_users = backup_db->p_users.nprim;
+     orig_roles = backup_db->p_roles.nprim;
+     orig_types = backup_db->p_types.nprim;
+     fast_type_mark = orig_types && orig_types <= live_db->p_types.nprim &&
+-                     ksu_type_is_original(live_db, policy->latest_granting, 1) > 0;
++                     ksu_type_is_original(live_db, latest_granting, 1) > 0;
+ 
+-    sidtab = policy->sidtab;
+     hash_for_each_rcu (sidtab->context_to_sid, i, entry, list) {
+         const struct context *ctx = &entry->context;
+ 
+@@ -623,7 +656,11 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+             chain_len = 0;
+         }
+     }
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++    read_unlock(&selinux_state.ss->policy_rwlock);
++#else
+     rcu_read_unlock();
++#endif
+ 
+     if (chain_len > max_chain_len)
+         max_chain_len = chain_len;
+@@ -671,15 +708,15 @@ static struct page *fake_status = NULL;
  
  static void initialize_fake_status()
  {
@@ -110,7 +176,7 @@ index a2c3505b..4fa532d6 100644
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -715,7 +730,7 @@ static void initialize_fake_status()
+@@ -715,7 +752,7 @@ static void initialize_fake_status()
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -119,7 +185,7 @@ index a2c3505b..4fa532d6 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -727,7 +742,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -727,7 +764,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
          return ret;
  
      if (likely(current_uid().val >= 10000 && ksu_selinux_hide_enabled)) {
@@ -131,7 +197,7 @@ index a2c3505b..4fa532d6 100644
          if (data) {
              filp->private_data = data;
              return 0;
-@@ -776,6 +794,18 @@ static int ksu_selinux_hide_enable()
+@@ -776,6 +816,18 @@ static int ksu_selinux_hide_enable()
      }
      hook_selinux_status_open();
  
@@ -150,7 +216,7 @@ index a2c3505b..4fa532d6 100644
      security_dump_masked_av_fn = find_kernel_symbol_exact("security_dump_masked_av");
      if (!security_dump_masked_av_fn) {
          pr_warn("security_dump_masked_av not found!\n");
-@@ -784,7 +814,7 @@ static int ksu_selinux_hide_enable()
+@@ -784,7 +836,7 @@ static int ksu_selinux_hide_enable()
      if (!context_struct_compute_av_fn) {
          pr_warn("context_struct_compute_av not found!\n");
      }
@@ -159,7 +225,7 @@ index a2c3505b..4fa532d6 100644
      cap_capable_fn = find_kernel_symbol_exact("cap_capable");
      if (!cap_capable_fn) {
          pr_warn("cap_capable not found!\n");
-@@ -1006,11 +1036,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -1006,11 +1058,11 @@ void __exit ksu_selinux_hide_exit()
      }
      mutex_unlock(&selinux_hide_mutex);
      ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -173,7 +239,7 @@ index a2c3505b..4fa532d6 100644
  }
  
  void ksu_selinux_hide_drop_backup_if_unused()
-@@ -1165,13 +1195,15 @@ out:
+@@ -1165,13 +1217,15 @@ out:
  static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
                                                 u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
  {
@@ -190,7 +256,7 @@ index a2c3505b..4fa532d6 100644
  
      /* An empty security context is never valid. */
      if (!scontext_len)
-@@ -1189,22 +1221,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -1189,22 +1243,37 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
  
      // removed: if (force)
  retry:
@@ -231,7 +297,7 @@ index a2c3505b..4fa532d6 100644
      context_destroy(&context);
      if (rc) {
          if (!orig_rc)
-@@ -1219,19 +1266,31 @@ retry:
+@@ -1219,19 +1288,31 @@ retry:
  
      // only sync valid contexts
      // sync to live sidtab
@@ -263,7 +329,7 @@ index a2c3505b..4fa532d6 100644
      if (orig_rc_p)
          *orig_rc_p = orig_rc;
      kfree(scontext2);
-@@ -1334,7 +1393,9 @@ out:
+@@ -1334,7 +1415,9 @@ out:
  // parse once like security_context_to_sid(), -EAGAIN if the type mark is stale
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
  {
@@ -273,7 +339,7 @@ index a2c3505b..4fa532d6 100644
      struct context context;
      char *scontext2;
      int rc;
-@@ -1350,28 +1411,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1350,28 +1433,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
  
      *sid = SECSID_NULL;
  retry:
@@ -343,7 +409,7 @@ index a2c3505b..4fa532d6 100644
  /*
   * Write the security context string representation of
   * the context structure `context' into a dynamically
-@@ -1910,3 +2007,5 @@ allow:
+@@ -1910,3 +2029,5 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -890,10 +956,23 @@ index b0121378..58ef8908 100644
  
      if (pm_ret < 0) {
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 560363d7..0b3eea2d 100644
+index 560363d7..d87f931d 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -79,10 +79,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+@@ -11,6 +11,12 @@
+ #include "klog.h" // IWYU pragma: keep
+ #include "manager/throne_tracker.h"
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/* fsnotify_wait_marks_destroyed() is only declared in the internal
++ * fs/notify/fsnotify.h on older kernels. */
++extern void fsnotify_wait_marks_destroyed(void);
++#endif
++
+ #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
+ 
+ struct watch_dir {
+@@ -79,10 +85,28 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
  	kfree(mark);
  }
  
@@ -924,7 +1003,7 @@ index 560363d7..0b3eea2d 100644
  
  static int add_mark_on_inode(struct inode *inode, u32 mask,
                               struct fsnotify_mark **out)
-@@ -96,7 +114,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
+@@ -96,7 +120,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
  	fsnotify_init_mark(m, g);
  	m->mask = mask;
  
@@ -984,6 +1063,43 @@ index 489475e6..4ddaa7d7 100644
      kfree(fake);
  }
  
+diff --git a/kernel/preinit/preinit.c b/kernel/preinit/preinit.c
+index 5bf94f14..0d3a6b10 100644
+--- a/kernel/preinit/preinit.c
++++ b/kernel/preinit/preinit.c
+@@ -152,12 +152,12 @@ bool ksu_preinit_handle_execve(const char __user **filename_user, const char __u
+     }
+ 
+     pr_info("preinit: exec runner via %s\n", fd_path);
+-    *ret = ksu_syscall_table[orig_nr](regs);
++    *ret = ksu_invoke_syscall(ksu_syscall_table[orig_nr], regs);
+     if (*ret < 0) {
+         pr_err("preinit: exec runner failed: %ld, booting without preinit\n", *ret);
+         *filename_user = orig_filename;
+         ksu_close_fd(fd);
+-        *ret = ksu_syscall_table[orig_nr](regs);
++        *ret = ksu_invoke_syscall(ksu_syscall_table[orig_nr], regs);
+     }
+     return true;
+ }
+diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
+index e39ec02e..6b9a5531 100644
+--- a/kernel/preinit/runner/nolibc/sys/mount.h
++++ b/kernel/preinit/runner/nolibc/sys/mount.h
+@@ -12,7 +12,13 @@
+ 
+ #include "../sys.h"
+ 
++/* linux/mount.h only exists from v4.19 on; older UAPI keeps the MS_*
++ * flags in linux/fs.h. */
++#if defined(__has_include) && __has_include(<linux/mount.h>)
+ #include <linux/mount.h>
++#else
++#include <linux/fs.h>
++#endif
+ 
+ /*
+  * int mount(const char *source, const char *target,
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
 index 67cd9087..04b29282 100644
 --- a/kernel/runtime/ksud_integration.c
@@ -1154,7 +1270,7 @@ index 5edb7b4a..c40d6ad5 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 0985262e..06b34829 100644
+index 0985262e..8222a587 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -174,20 +174,34 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
@@ -1348,7 +1464,80 @@ index 0985262e..06b34829 100644
      ebitmap_set_bit(sattr, attr->value - 1, 1);
  
      struct hashtab_node *node;
-@@ -1317,6 +1439,10 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+@@ -902,24 +1024,46 @@ bool ksu_set_original_types(struct policydb *db, struct policydb *orig_db, u32 p
+     return valid;
+ }
+ 
++// 4.14 keeps sym_val_to_name / type_val_to_struct behind flex arrays.
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++static char *ksu_sym_name_at(const struct policydb *db, unsigned int sym_num, u32 i)
++{
++    return flex_array_get_ptr(db->sym_val_to_name[sym_num], i);
++}
++
++static const struct type_datum *ksu_type_datum_at(const struct policydb *db, u32 i)
++{
++    return flex_array_get_ptr(db->type_val_to_struct_array, i);
++}
++#else
++static char *ksu_sym_name_at(const struct policydb *db, unsigned int sym_num, u32 i)
++{
++    return db->sym_val_to_name[sym_num][i];
++}
++
++static const struct type_datum *ksu_type_datum_at(const struct policydb *db, u32 i)
++{
++    return db->type_val_to_struct[i];
++}
++#endif
++
+ static bool sym_prefix_names_match(const struct policydb *db, const struct policydb *orig_db, unsigned int sym_num,
+                                    u32 count)
+ {
+-    char *const *live_names = db->sym_val_to_name[sym_num];
+-    char *const *orig_names = orig_db->sym_val_to_name[sym_num];
+     u32 i;
+ 
+     if (!count)
+         return true;
+-    if (!live_names || !orig_names)
+-        return false;
+     for (i = 0; i < count; i++) {
+-        if (!live_names[i] || !orig_names[i]) {
+-            if (live_names[i] != orig_names[i])
++        char *live = ksu_sym_name_at(db, sym_num, i);
++        char *orig = ksu_sym_name_at(orig_db, sym_num, i);
++
++        if (!live || !orig) {
++            if (live != orig)
+                 return false;
+             continue;
+         }
+-        if (strcmp(live_names[i], orig_names[i]) != 0)
++        if (strcmp(live, orig) != 0)
+             return false;
+     }
+     return true;
+@@ -1023,11 +1167,16 @@ static bool policydb_original_prefix_matches(struct policydb *db, struct policyd
+         }
+     }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++    if (!db->type_val_to_struct_array || !orig_db->type_val_to_struct_array)
++        return false;
++#else
+     if (!db->type_val_to_struct || !orig_db->type_val_to_struct)
+         return false;
++#endif
+     for (i = 0; i < orig_types; i++) {
+-        const struct type_datum *lt = db->type_val_to_struct[i];
+-        const struct type_datum *ot = orig_db->type_val_to_struct[i];
++        const struct type_datum *lt = ksu_type_datum_at(db, i);
++        const struct type_datum *ot = ksu_type_datum_at(orig_db, i);
+ 
+         if (!lt || !ot) {
+             if (lt != ot)
+@@ -1317,6 +1466,10 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
      if (!pol)
          return;
      forget_original_types(&pol->policydb);
@@ -1359,7 +1548,7 @@ index 0985262e..06b34829 100644
      policydb_destroy(&pol->policydb);
      kfree(pol);
  }
-@@ -1426,6 +1552,17 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -1426,6 +1579,17 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
          pr_err("sepolicy: policydb_read: %d\n", ret);
          goto out_free_policydb;
      }
