@@ -45,7 +45,7 @@ index 69341419..262afc0d 100644
  {
  	struct path path;
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index a2c3505b..f295420a 100644
+index a2c3505b..456fa946 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -8,6 +8,8 @@
@@ -378,8 +378,11 @@ index a2c3505b..f295420a 100644
      struct context context;
      char *scontext2;
      int rc;
-@@ -1350,28 +1442,64 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1348,30 +1440,68 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+     if (!scontext2)
+         return -ENOMEM;
  
++    ksu_trace("hide:ctx2sid_live_enter");
      *sid = SECSID_NULL;
  retry:
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
@@ -422,6 +425,7 @@ index a2c3505b..f295420a 100644
 +#else
      rcu_read_unlock();
 +#endif
++    ksu_trace("hide:ctx2sid_live_exit");
      kfree(scontext2);
      return rc;
  }
@@ -448,7 +452,7 @@ index a2c3505b..f295420a 100644
  /*
   * Write the security context string representation of
   * the context structure `context' into a dynamically
-@@ -1910,3 +2038,5 @@ allow:
+@@ -1910,3 +2040,5 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -735,10 +739,10 @@ index 9ee19eef..a90bb778 100644
  #endif
 diff --git a/kernel/include/ksu_trace.h b/kernel/include/ksu_trace.h
 new file mode 100644
-index 00000000..72ee9cc0
+index 00000000..21dcf366
 --- /dev/null
 +++ b/kernel/include/ksu_trace.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,34 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#pragma once
 +
@@ -746,7 +750,7 @@ index 00000000..72ee9cc0
 +#include <linux/fcntl.h>
 +#include <linux/fs.h>
 +#include <linux/kernel.h>
-+#include <linux/ktime.h>
++#include <linux/timekeeping.h>
 +
 +// Boot-stage tracer for hang hunting: logs to kmsg *and* appends to a file on
 +// /data. A frozen boot leaves its last markers on disk even though the ring
@@ -759,14 +763,18 @@ index 00000000..72ee9cc0
 +	char buf[96];
 +	int len;
 +
-+	len = scnprintf(buf, sizeof(buf), "%s @ %lld ms\n", name, ktime_get_boottime_ms());
++	len = scnprintf(buf, sizeof(buf), "%s @ %lld ms\n", name,
++		(long long)ktime_to_ms(ktime_get()));
 +	pr_info("ksu_trace: %s", buf);
 +
-+	if (!ksu_trace_file)
++	if (IS_ERR_OR_NULL(ksu_trace_file)) {
++		/* Retry: /data may not be mounted yet on early calls, and a
++		 * failed filp_open returns ERR_PTR (not NULL). */
 +		ksu_trace_file = filp_open("/data/local/tmp/ksu_trace.log",
-+					    O_WRONLY | O_CREAT | O_APPEND, 0644);
-+	if (IS_ERR_OR_NULL(ksu_trace_file))
-+		return;
++					   O_WRONLY | O_CREAT | O_APPEND, 0644);
++		if (IS_ERR_OR_NULL(ksu_trace_file))
++			return;
++	}
 +	kernel_write(ksu_trace_file, buf, len, &ksu_trace_pos);
 +}
 \ No newline at end of file
@@ -1187,7 +1195,7 @@ index e39ec02e..6b9a5531 100644
  /*
   * int mount(const char *source, const char *target,
 diff --git a/kernel/runtime/boot_event.c b/kernel/runtime/boot_event.c
-index 6e3c4de4..69781edb 100644
+index 6e3c4de4..4a493ef7 100644
 --- a/kernel/runtime/boot_event.c
 +++ b/kernel/runtime/boot_event.c
 @@ -12,6 +12,8 @@
@@ -1199,15 +1207,18 @@ index 6e3c4de4..69781edb 100644
  bool ksu_module_mounted __read_mostly = false;
  bool ksu_boot_completed __read_mostly = false;
  
-@@ -28,6 +30,7 @@ void on_post_fs_data(void)
+@@ -28,14 +30,18 @@ void on_post_fs_data(void)
  
      done = true;
      pr_info("on_post_fs_data!\n");
 +    ksu_trace("boot:post_fs_data");
  
      ksu_load_allow_list();
++    ksu_trace("boot:allow_list_done");
      ksu_observer_init();
-@@ -36,6 +39,7 @@ void on_post_fs_data(void)
++    ksu_trace("boot:observer_done");
+     // Sanity check for safe mode only needs early-boot input samples.
+     ksu_stop_input_hook_runtime();
      ksu_selinux_hide_handle_post_fs_data();
      // retry forced features which failed at second stage
      ksu_feature_apply_forced();
